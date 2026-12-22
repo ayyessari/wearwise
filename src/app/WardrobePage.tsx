@@ -1,9 +1,9 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { Chips } from '../components/Chips';
 import { ItemForm, type ItemDraft } from '../components/ItemForm';
 import { ItemImage } from '../components/ItemImage';
-import { db } from '../db';
+import { useQuery } from '../data/query';
+import { deleteItem, listItems, updateItem } from '../data/repo';
 import type { Category, Item } from '../types';
 import { CATEGORIES } from '../types';
 
@@ -13,17 +13,18 @@ function EditSheet({ item, onClose }: { item: Item; onClose: () => void }) {
     return rest;
   });
 
-  const save = async () => {
-    await db.items.update(item.id, draft);
-    onClose();
+  const [err, setErr] = useState<string>();
+  const run = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
   };
+  const save = () => run(() => updateItem(item.id, draft));
   const remove = async () => {
-    if (!confirm('Delete this item?')) return;
-    await db.transaction('rw', db.items, db.images, async () => {
-      await db.items.delete(item.id);
-      await db.images.bulkDelete([item.imageId, item.thumbId]);
-    });
-    onClose();
+    if (confirm('Delete this item?')) await run(() => deleteItem(item));
   };
 
   return (
@@ -37,6 +38,7 @@ function EditSheet({ item, onClose }: { item: Item; onClose: () => void }) {
         </button>
       </div>
       <div className="mx-auto w-full max-w-xl flex-1 space-y-5 overflow-y-auto px-4 pb-[max(env(safe-area-inset-bottom),1.5rem)]">
+        {err && <p className="text-sm text-red-600">{err}</p>}
         <ItemImage imageId={item.imageId} className="max-h-72 w-full rounded-2xl" />
         <ItemForm value={draft} onChange={setDraft} />
         <button onClick={() => void remove()} className="h-12 w-full rounded-full border border-red-300 text-red-600">
@@ -48,7 +50,7 @@ function EditSheet({ item, onClose }: { item: Item; onClose: () => void }) {
 }
 
 export default function WardrobePage({ onAdd }: { onAdd: () => void }) {
-  const items = useLiveQuery(() => db.items.orderBy('createdAt').reverse().toArray(), []);
+  const { data: items } = useQuery('items', listItems);
   const [filter, setFilter] = useState<Category[]>([]);
   const [editing, setEditing] = useState<Item>();
 

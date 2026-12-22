@@ -1,8 +1,7 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { EMPTY_DRAFT, ItemForm, type ItemDraft } from '../components/ItemForm';
 import { useBlobUrl } from '../components/ItemImage';
-import { db, getSettings, newId } from '../db';
+import { createItem } from '../data/repo';
 import { aiEnabled, tagPhoto } from '../services/ai';
 import type { Level } from '../types';
 import { processPhoto, type ProcessedPhoto } from '../vision/image';
@@ -10,11 +9,11 @@ import { processPhoto, type ProcessedPhoto } from '../vision/image';
 const clampLevel = (n: number): Level => Math.min(5, Math.max(1, Math.round(n))) as Level;
 
 export default function AddItemPage() {
-  const settings = useLiveQuery(() => getSettings(), []);
   const [photo, setPhoto] = useState<ProcessedPhoto>();
   const [draft, setDraft] = useState<ItemDraft>(EMPTY_DRAFT);
   const [status, setStatus] = useState<string>();
   const [saved, setSaved] = useState(0);
+  const [saving, setSaving] = useState(false);
   const preview = useBlobUrl(photo?.full);
 
   const onFile = async (file: File | undefined) => {
@@ -24,10 +23,10 @@ export default function AddItemPage() {
       const p = await processPhoto(file);
       setPhoto(p);
       setDraft({ ...EMPTY_DRAFT, colors: p.colors });
-      if (settings && aiEnabled(settings)) {
+      if (aiEnabled()) {
         setStatus('✨ Recognising item…');
         try {
-          const t = await tagPhoto(settings, p.full);
+          const t = await tagPhoto(p.full);
           setDraft({
             ...EMPTY_DRAFT,
             colors: p.colors,
@@ -54,19 +53,18 @@ export default function AddItemPage() {
 
   const save = async () => {
     if (!photo) return;
-    const imageId = newId();
-    const thumbId = newId();
-    await db.transaction('rw', db.images, db.items, async () => {
-      await db.images.bulkAdd([
-        { id: imageId, blob: photo.full },
-        { id: thumbId, blob: photo.thumb },
-      ]);
-      await db.items.add({ ...draft, id: newId(), imageId, thumbId, createdAt: Date.now() });
-    });
-    setSaved((n) => n + 1);
-    setPhoto(undefined);
-    setDraft(EMPTY_DRAFT);
-    setStatus('Saved ✓ Add the next item.');
+    setSaving(true);
+    try {
+      await createItem(draft, photo);
+      setSaved((n) => n + 1);
+      setPhoto(undefined);
+      setDraft(EMPTY_DRAFT);
+      setStatus('Saved to your wardrobe ✓ Add the next item.');
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : 'Saving failed. Check your connection and try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!photo) {
@@ -103,8 +101,12 @@ export default function AddItemPage() {
       {preview && <img src={preview} alt="" className="max-h-72 w-full rounded-2xl bg-white object-contain" />}
       {status && <p className="text-sm text-gray-600">{status}</p>}
       <ItemForm value={draft} onChange={setDraft} />
-      <button onClick={() => void save()} className="h-12 w-full rounded-full bg-gray-900 font-semibold text-white">
-        Save item
+      <button
+        onClick={() => void save()}
+        disabled={saving}
+        className="h-12 w-full rounded-full bg-gray-900 font-semibold text-white disabled:opacity-50"
+      >
+        {saving ? 'Saving…' : 'Save item'}
       </button>
     </div>
   );

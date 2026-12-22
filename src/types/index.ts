@@ -51,15 +51,12 @@ export interface Item {
   warmth: Level;
   seasons: Season[];
   moods: Mood[];
+  /** Storage path of the full photo (<user id>/<item id>.jpg). */
   imageId: string;
+  /** Storage path of the thumbnail. */
   thumbId: string;
   lastWornAt?: number;
   createdAt: number;
-}
-
-export interface ImageBlob {
-  id: string;
-  blob: Blob;
 }
 
 export interface Weather {
@@ -84,6 +81,8 @@ export interface DailyPlan {
   source: 'ai' | 'local' | 'mixed';
   aiAttempted: boolean;
   aiError?: string;
+  /** Wardrobe size when the plan was built (lets the app refresh when items are added). */
+  itemCount?: number;
   moods: Record<Mood, Outfit[]>;
 }
 
@@ -99,16 +98,12 @@ export interface HistoryEntry {
 }
 
 export interface Settings {
-  workerUrl: string;
-  appSecret: string;
   resetHour: number;
   outfitsPerMood: number;
   moods: Mood[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  workerUrl: '',
-  appSecret: '',
   resetHour: 6,
   outfitsPerMood: 3,
   moods: ['classy', 'casual', 'sport', 'work'],

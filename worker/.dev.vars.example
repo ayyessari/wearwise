@@ -1,3 +1,2 @@
 # Copy to .dev.vars for `wrangler dev` (gitignored). Never commit real values.
 ANTHROPIC_API_KEY=
-APP_SHARED_SECRET=

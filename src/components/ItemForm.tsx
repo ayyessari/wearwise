@@ -1,8 +1,9 @@
-import type { Item, Level } from '../types';
+import type { Level } from '../types';
 import { CATEGORIES, MOOD_LABELS, MOODS, PATTERNS, SEASONS } from '../types';
 import { Chips, Field } from './Chips';
 
-export type ItemDraft = Omit<Item, 'id' | 'imageId' | 'thumbId' | 'createdAt' | 'lastWornAt'>;
+export type { ItemDraft } from '../data/repo';
+import type { ItemDraft } from '../data/repo';
 
 export const EMPTY_DRAFT: ItemDraft = {
   category: 'top',

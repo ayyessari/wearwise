@@ -1,16 +1,20 @@
 import { colorName } from '../engine/color';
 import type { AiOutfit } from '../engine/validate';
-import type { Category, HistoryEntry, Item, Mood, Pattern, Season, Settings, Weather } from '../types';
+import { accessToken } from '../data/supabase';
+import type { Category, HistoryEntry, Item, Mood, Pattern, Season, Weather } from '../types';
 import { toAiImage } from '../vision/image';
 
-export function aiEnabled(s: Settings): boolean {
-  return !!s.workerUrl && !!s.appSecret;
+const API_URL = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '');
+
+export function aiEnabled(): boolean {
+  return !!API_URL;
 }
 
-async function call<T>(s: Settings, path: string, body: unknown, timeoutMs: number): Promise<T> {
-  const res = await fetch(s.workerUrl.replace(/\/$/, '') + path, {
+/** Calls the Worker with the user's Supabase session token: no shared secret on the device. */
+async function call<T>(path: string, body: unknown, timeoutMs: number): Promise<T> {
+  const res = await fetch(API_URL + path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-App-Secret': s.appSecret },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await accessToken()}` },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
@@ -32,9 +36,9 @@ export interface TagResult {
   moods: Mood[];
 }
 
-export async function tagPhoto(s: Settings, photo: Blob): Promise<TagResult> {
+export async function tagPhoto(photo: Blob): Promise<TagResult> {
   const image = await toAiImage(photo);
-  return call<TagResult>(s, '/tag', { image, mediaType: 'image/jpeg' }, 45_000);
+  return call<TagResult>('/tag', { image, mediaType: 'image/jpeg' }, 45_000);
 }
 
 export interface DailyRequest {
@@ -93,7 +97,7 @@ export function buildDailyRequest(
   };
 }
 
-export async function fetchDailyOutfits(s: Settings, req: DailyRequest): Promise<AiOutfit[]> {
-  const res = await call<{ outfits: AiOutfit[] }>(s, '/daily', req, 90_000);
+export async function fetchDailyOutfits(req: DailyRequest): Promise<AiOutfit[]> {
+  const res = await call<{ outfits: AiOutfit[] }>('/daily', req, 90_000);
   return res.outfits ?? [];
 }
