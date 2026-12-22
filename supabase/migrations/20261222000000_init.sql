@@ -67,6 +67,11 @@ create policy "owner can do everything" on public.settings
   for all to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
+-- Signed-in users may use the tables (RLS above still limits them to their own rows).
+-- Explicit, so it works whether or not "Grant API access to new tables automatically" is on.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.items, public.history, public.plans, public.settings to authenticated;
+
 -- Anonymous (not signed in) users get nothing.
 revoke all on public.items, public.history, public.plans, public.settings from anon;
 
