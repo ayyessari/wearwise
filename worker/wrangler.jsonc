@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "wearwise-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  "vars": {
+    // Browser origins allowed to call the API (GitHub Pages + local dev).
+    "ALLOWED_ORIGINS": "https://ayyessari.github.io,http://localhost:5173",
+    "MODEL": "claude-haiku-5-5",
+    "DAILY_LIMIT": "200"
+  }
+  // Optional daily cap storage. Create with `npx wrangler kv namespace create USAGE`, then uncomment:
+  // "kv_namespaces": [{ "binding": "USAGE", "id": "<namespace-id>" }]
+  //
+  // Secrets (never commit them): `npx wrangler secret put ANTHROPIC_API_KEY` and `npx wrangler secret put APP_SHARED_SECRET`
+}
