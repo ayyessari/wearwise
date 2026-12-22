@@ -11,7 +11,7 @@
     "MODEL": "claude-haiku-5-5",
     "USER_DAILY_LIMIT": "30",
     // Your Supabase project URL (public): tokens are verified against its JWKS.
-    "SUPABASE_URL": "https://<project-ref>.supabase.co"
+    "SUPABASE_URL": "https://izwcxmjoiuljrjsjqwwi.supabase.co"
   }
   // Per-user daily cap storage (recommended). Create with `npx wrangler kv namespace create USAGE`, then uncomment:
   // "kv_namespaces": [{ "binding": "USAGE", "id": "<namespace-id>" }]
