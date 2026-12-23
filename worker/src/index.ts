@@ -1,20 +1,23 @@
 /**
  * WearWise API: a tiny proxy between the PWA and the Claude API.
  * - Holds the Anthropic API key as a Worker secret (never sent to the client).
- * - Requires a shared secret header from the app.
- * - Optional daily request cap via a KV namespace bound as USAGE.
+ * - Only signed-in users: verifies the Supabase access token (JWT) on every call.
+ * - Per-user daily request cap via a KV namespace bound as USAGE.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 
 interface Env {
   ANTHROPIC_API_KEY: string;
-  APP_SHARED_SECRET: string;
+  /** e.g. https://<project-ref>.supabase.co */
+  SUPABASE_URL: string;
   /** Comma-separated list of allowed browser origins. */
   ALLOWED_ORIGINS: string;
   MODEL?: string;
-  DAILY_LIMIT?: string;
+  /** AI calls allowed per user per day. */
+  USER_DAILY_LIMIT?: string;
   USAGE?: KVNamespace;
 }
 
@@ -127,7 +130,7 @@ function corsHeaders(req: Request, env: Env): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': allowed.includes(origin) ? origin : allowed[0] ?? '',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-App-Secret',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -137,23 +140,29 @@ function json(body: unknown, status: number, cors: Record<string, string>): Resp
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...cors } });
 }
 
-async function sha256(s: string): Promise<ArrayBuffer> {
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
+
+/** Verifies the Supabase access token and returns the user id, or null. */
+export async function verifyUser(req: Request, env: Env): Promise<string | null> {
+  const auth = req.headers.get('Authorization') ?? '';
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+  if (!token || !env.SUPABASE_URL) return null;
+  const issuer = `${env.SUPABASE_URL.replace(/\/$/, '')}/auth/v1`;
+  jwks ??= createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+  try {
+    const { payload } = await jwtVerify(token, jwks, { issuer, audience: 'authenticated' });
+    return typeof payload.sub === 'string' && payload.role === 'authenticated' ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
-async function authorized(req: Request, env: Env): Promise<boolean> {
-  const given = req.headers.get('X-App-Secret');
-  if (!given || !env.APP_SHARED_SECRET) return false;
-  const [a, b] = await Promise.all([sha256(given), sha256(env.APP_SHARED_SECRET)]);
-  return crypto.subtle.timingSafeEqual(a, b);
-}
-
-/** Returns false when today's cap is reached. No-op without a USAGE KV binding. */
-async function withinDailyLimit(env: Env): Promise<boolean> {
+/** Returns false when this user's cap for today is reached. No-op without a USAGE KV binding. */
+async function withinDailyLimit(env: Env, userId: string): Promise<boolean> {
   if (!env.USAGE) return true;
-  const key = `usage:${new Date().toISOString().slice(0, 10)}`;
+  const key = `usage:${userId}:${new Date().toISOString().slice(0, 10)}`;
   const used = Number((await env.USAGE.get(key)) ?? 0);
-  if (used >= Number(env.DAILY_LIMIT ?? 200)) return false;
+  if (used >= Number(env.USER_DAILY_LIMIT ?? 30)) return false;
   await env.USAGE.put(key, String(used + 1), { expirationTtl: 3 * 86400 });
   return true;
 }
@@ -252,7 +261,8 @@ export default {
 
     const { pathname } = new URL(req.url);
     try {
-      if (!(await authorized(req, env))) throw new HttpError(401, 'unauthorized');
+      const userId = await verifyUser(req, env);
+      if (!userId) throw new HttpError(401, 'unauthorized');
 
       if (req.method === 'GET' && pathname === '/health') return json({ ok: true, model: model(env) }, 200, cors);
       if (req.method !== 'POST' || (pathname !== '/tag' && pathname !== '/daily')) throw new HttpError(404, 'not_found');
@@ -267,7 +277,7 @@ export default {
         throw new HttpError(400, 'invalid_json');
       }
 
-      if (!(await withinDailyLimit(env))) throw new HttpError(429, 'daily_limit_reached');
+      if (!(await withinDailyLimit(env, userId))) throw new HttpError(429, 'daily_limit_reached');
 
       const result = pathname === '/tag' ? await handleTag(body, env) : await handleDaily(body, env);
       return json(result, 200, cors);

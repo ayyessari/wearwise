@@ -1,7 +1,7 @@
-import { useLiveQuery } from 'dexie-react-hooks';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OutfitCard } from '../components/OutfitCard';
-import { db, getSettings } from '../db';
+import { useQuery } from '../data/query';
+import * as repo from '../data/repo';
 import { outfitKey } from '../engine/util';
 import { aiEnabled } from '../services/ai';
 import { currentDay, ensureTodayPlan, recordAction, regenerateMood, upgradeWithAi } from '../services/daily';
@@ -17,17 +17,13 @@ export default function TodayPage({ onAddItems }: { onAddItems: () => void }) {
   const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string>();
 
-  const plan = useLiveQuery(() => (day ? db.plans.get(day) : undefined), [day]);
-  const items = useLiveQuery(() => db.items.toArray(), []);
-  const settings = useLiveQuery(() => getSettings(), []);
-  const actions = useLiveQuery(
-    async () => {
-      if (!day) return new Map<string, HistoryAction>();
-      const rows = await db.history.where('day').equals(day).filter((h) => h.action !== 'suggested').sortBy('at');
-      return new Map(rows.map((h) => [`${h.mood}:${outfitKey(h.itemIds)}`, h.action]));
-    },
-    [day],
-  );
+  const { data: plan } = useQuery(day ? `plan:${day}` : null, () => repo.getPlan(day!));
+  const { data: items, error: itemsError } = useQuery('items', repo.listItems);
+  const { data: settings } = useQuery('settings', repo.getSettings);
+  const { data: actions } = useQuery(day ? `actions:${day}` : null, async () => {
+    const rows = await repo.listDayActions(day!);
+    return new Map(rows.map((h) => [`${h.mood}:${outfitKey(h.itemIds)}`, h.action] as const));
+  });
   const itemsById = useMemo(() => new Map((items ?? []).map((i) => [i.id, i])), [items]);
 
   const load = useCallback(async (force = false) => {
@@ -69,7 +65,9 @@ export default function TodayPage({ onAddItems }: { onAddItems: () => void }) {
   }
 
   const w = plan?.weather;
-  const act = (mood: Mood, o: Outfit, a: HistoryAction) => day && recordAction(day, mood, o, a);
+  const act = (mood: Mood, o: Outfit, a: HistoryAction) => {
+    if (day) void recordAction(day, mood, o, a).catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  };
 
   return (
     <div className="space-y-6">
@@ -92,14 +90,26 @@ export default function TodayPage({ onAddItems }: { onAddItems: () => void }) {
             </span>
           )}
           {aiBusy && <span className="animate-pulse rounded-full bg-amber-50 px-2.5 py-1 text-amber-800">✨ Stylist is thinking…</span>}
-          {!aiBusy && plan && settings && !aiEnabled(settings) && (
-            <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">Local picks · add AI in Settings</span>
+          {!aiBusy && plan && !aiEnabled() && (
+            <span className="rounded-full bg-gray-100 px-2.5 py-1 text-gray-600">Local picks</span>
           )}
           {!aiBusy && plan?.aiError && (
             <span className="rounded-full bg-red-50 px-2.5 py-1 text-red-700">AI unavailable, showing local picks</span>
           )}
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
+        {(error || !!itemsError) && (
+          <p className="text-sm text-red-600">{error ?? 'Could not load your wardrobe. Check your connection.'}</p>
+        )}
+        {plan && items && plan.itemCount !== undefined && items.length > plan.itemCount && (
+          <button
+            onClick={() => void load(true)}
+            disabled={aiBusy}
+            className="w-full rounded-xl bg-emerald-50 px-3 py-2 text-left text-sm text-emerald-800"
+          >
+            🆕 You added {items.length - plan.itemCount} item{items.length - plan.itemCount > 1 ? 's' : ''}. Tap to include
+            {items.length - plan.itemCount > 1 ? ' them' : ' it'} in today’s outfits.
+          </button>
+        )}
       </header>
 
       {plan &&
@@ -109,7 +119,7 @@ export default function TodayPage({ onAddItems }: { onAddItems: () => void }) {
             <section key={mood} className="space-y-2">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold">{MOOD_LABELS[mood]}</h2>
-                <button onClick={() => day && regenerateMood(day, mood)} className="h-8 px-2 text-sm text-gray-500">
+                <button onClick={() => day && void regenerateMood(day, mood)} className="h-8 px-2 text-sm text-gray-500">
                   ↻ Shuffle
                 </button>
               </div>

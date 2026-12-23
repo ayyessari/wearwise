@@ -2,12 +2,13 @@
 
 Take photos of your clothes one by one. Every morning WearWise suggests fresh outfits for each mood: **Classy**, **Casual**, **Sport**, **Work** (and **Night out** if you turn it on).
 
-It's a Progressive Web App (PWA). You open it in your phone's browser and *Add to Home Screen*, so there's nothing to publish on an app store. It runs for **$0/month**, or a few cents a month with the AI stylist.
+It's a Progressive Web App (PWA). You open it in your phone's browser and *Add to Home Screen*, so there's nothing to publish on an app store. Each person has their **own account**: their wardrobe is saved to the cloud permanently, works on any device, and nobody else can see it. It runs for **$0/month**, or a few cents a month with the AI stylist.
 
 ---
 
 ## Features
 
+- **Accounts**: sign up with email and password (with a reset link if you forget it). Each user's items, photos, history and settings are isolated by the database itself (Postgres Row Level Security plus a private photo folder per user).
 - **Snap and tag**: photograph an item (a top, bottom, one-piece, jacket, shoes, watch, belt, bag, hat, glasses, jewelry or scarf). The app shrinks the photo, reads its main colors on your phone, and (with AI) fills in the category, name, pattern, material, formality, warmth, seasons and moods. You check the fields, then save.
 - **Daily outfits on the home page**: each day starts at **06:00** (you can change this). On the first open of the day, the app:
   1. shows outfits from the built-in engine **instantly**, offline included;
@@ -15,24 +16,28 @@ It's a Progressive Web App (PWA). You open it in your phone's browser and *Add t
 - **Never the same look**: no exact outfit repeats within 14 days, recently used pieces cool down, pieces are spread across moods, and forgotten items get pushed up.
 - **Learns from you**: 👍 like, 👎 skip and **Wear** shape later suggestions.
 - **Weather aware**: today's forecast from Open-Meteo (free, no key). It adds a coat when it's cold or rainy and drops it when it's hot.
-- **Private**: everything is stored on your phone (IndexedDB). You can export and import a backup file.
+- **Your wardrobe grows with you**: items stay in your account forever. A pair of pants added next month is part of the very next outfits, and the Today page offers to refresh right away when you add something.
+- **Fast and offline-friendly**: photos are cached on the device after the first load. You can export and import a backup file.
 
 ## Architecture
 
 ```
- Phone: PWA (React + TypeScript + Vite, installable, works offline)
+ Phone: PWA (React + TypeScript + Vite, installable)
  ┌──────────────────────────────────────────────────────────┐
+ │ Sign in ─► Supabase Auth (email + password)              │
  │ Add item ─► resize + color extraction (canvas, k-means)  │
- │ Today ───► daily plan:  local engine (instant, offline)  │
- │                         └► AI upgrade, once per day      │
- │ IndexedDB (Dexie): items, photos, plans, history         │
- └───────────────┬──────────────────────────────────────────┘
-                 │ HTTPS + X-App-Secret        (optional)
-                 ▼
- Cloudflare Worker "wearwise-api" (free tier)
-   /tag    photo ──► Claude Haiku 5.5 ──► item fields (structured JSON)
-   /daily  wardrobe text + weather + history ──► outfits by mood (item ids only)
-   holds ANTHROPIC_API_KEY as a secret · shared-secret auth · CORS · size limits · optional daily cap
+ │ Today ───► daily plan: local engine (instant)            │
+ │                        └► AI upgrade, once per day       │
+ │ Photo cache (IndexedDB) for speed / offline              │
+ └──────┬──────────────────────────────────┬────────────────┘
+        │ supabase-js (user's session)     │ HTTPS + Bearer <session token>
+        ▼                                  ▼
+ Supabase (free tier)                Cloudflare Worker "wearwise-api" (free tier)
+   Postgres: items, history,           verifies the Supabase JWT (JWKS)
+   plans, settings, RLS owner-only     per-user daily cap (KV)
+   Storage: private "wardrobe"         /tag   photo ─► Claude Haiku 5.5 ─► item fields
+   bucket, <user id>/ folders          /daily wardrobe text ─► outfits (item ids only)
+                                       holds ANTHROPIC_API_KEY as a secret
 
  Open-Meteo ◄── weather (from the phone, no key)
 ```
@@ -52,7 +57,7 @@ It's a Progressive Web App (PWA). You open it in your phone's browser and *Add t
 | Piece | Service | Cost |
 |---|---|---|
 | Hosting | GitHub Pages | **$0** |
-| Storage | On-device IndexedDB | **$0** |
+| Accounts, database, photos | Supabase free tier (50k monthly users, 500 MB database, 1 GB photos ≈ 5,000+ items) | **$0** |
 | Engine, colors, weather | On-device / Open-Meteo | **$0** |
 | API proxy | Cloudflare Workers free tier | **$0** |
 | AI tagging | Claude Haiku 5.5 ($0.10 / 1M input, $0.50 / 1M output) | ~$0.0003 per photo, so 100 items ≈ **$0.03** once |
@@ -62,63 +67,74 @@ No Apple ($99/yr) or Google Play ($25) fees. To use a stronger stylist, set `MOD
 
 ## Setup
 
-### 1. Run locally
+### 1. Supabase (accounts, database, photos)
+
+1. Create a free project at [supabase.com](https://supabase.com).
+2. Create the tables, security rules and photo bucket. Either paste `supabase/migrations/20261222000000_init.sql` into **SQL Editor → Run**, or use the CLI:
+   ```bash
+   brew install supabase/tap/supabase
+   supabase login && supabase link --project-ref <project-ref> && supabase db push
+   ```
+3. **Authentication → URL Configuration**: set *Site URL* to `https://<user>.github.io/wearwise/` and add it to *Redirect URLs* (plus `http://localhost:5173/` for dev).
+4. **Authentication → Sign In / Providers → Email**: keep *Confirm email* on (recommended). Supabase's built-in mailer only sends a few emails per hour, which is enough for a handful of users. Add custom SMTP (e.g. Resend, free tier) if you need more.
+   - **Invite-only?** Turn off *Allow new users to sign up* and invite people from **Authentication → Users → Invite user**.
+5. Copy **Project URL** and the **publishable key** (*Project Settings → API Keys*). Both are public by design: security comes from Row Level Security.
+
+### 2. Run locally
 
 ```bash
+cp .env.example .env.local   # fill in the Supabase values (and the Worker URL if you have one)
 npm install
-npm run dev        # http://localhost:5173
-npm test           # engine unit tests
-npm run build
+npm run dev                  # http://localhost:5173
+npm test
 ```
 
-### 2. Deploy the app (GitHub Pages)
+### 3. Deploy the app (GitHub Pages)
 
-1. Push to GitHub.
-2. Go to **Settings → Pages → Source: GitHub Actions**. GitHub Pages needs a **public** repo on a free plan.
+1. **Settings → Pages → Source: GitHub Actions** (needs a public repo on a free plan).
+2. **Settings → Secrets and variables → Actions → Variables**: add `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and (once the Worker is deployed) `API_URL`.
 3. Every push to `main` runs lint, tests and the build, then deploys to `https://<user>.github.io/wearwise/`.
+4. The **Supabase keep-alive** workflow pings the database daily so the free project never pauses.
 
-### 3. Deploy the AI proxy (optional, Cloudflare free account)
+### 4. Deploy the AI proxy (optional, Cloudflare free account)
 
 ```bash
 cd worker
 npm install
 npx wrangler login
+npx wrangler kv namespace create USAGE        # then paste the id into wrangler.jsonc (kv_namespaces)
+# edit wrangler.jsonc: SUPABASE_URL = your project URL; ALLOWED_ORIGINS if your Pages URL differs
 npx wrangler secret put ANTHROPIC_API_KEY     # paste your key at the prompt: it is never stored in the repo
-npx wrangler secret put APP_SHARED_SECRET     # any long random string, e.g. `openssl rand -hex 24`
-npx wrangler deploy
+npx wrangler deploy                           # prints the Worker URL → set it as the API_URL variable
 ```
 
-If your GitHub username or Pages URL differs, edit `ALLOWED_ORIGINS` in `worker/wrangler.jsonc`.
-Optional daily cap: `npx wrangler kv namespace create USAGE`, then uncomment the `kv_namespaces` block.
 Optional auto-deploy: add the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repo secrets and CI deploys the Worker too.
 
-For local Worker development, copy `worker/.dev.vars.example` to `worker/.dev.vars` (gitignored) and run `npm run dev` in `worker/`.
-
-### 4. Install on your phone
+### 5. Install on your phone
 
 Open the Pages URL, then:
 - **iPhone (Safari):** Share → *Add to Home Screen*
 - **Android (Chrome):** ⋮ → *Install app*
 
-In the app, open **Settings → AI stylist**, paste the Worker URL and shared secret, and tap *Test connection*.
-
-> **Your data lives on your phone.** Install the app to the home screen, because iOS can clear storage for sites that aren't installed. Use **Export backup** from time to time.
+Create an account and start adding items. If you used WearWise before accounts existed, **Settings → Upload to my account** moves the items stored on that phone into your account.
 
 ## Security
 
+- **User isolation is enforced by the database**, not just the app: every table has an owner-only Row Level Security policy (`auth.uid() = user_id`), and photos live in a private bucket where each user can only read and write `<their user id>/…`. Signed-out (anon) access to the tables is revoked.
 - The Claude API key exists **only** as a Cloudflare Worker secret. It is never in the repo, the app bundle or the phone.
-- The app authenticates to the Worker with a shared secret (compared in constant time). CORS allows only your origins.
-- Photos leave the phone only for AI tagging (downscaled to 768 px). The Worker doesn't store or log them.
-- Backups don't include the shared secret.
+- The Worker accepts only valid Supabase session tokens (signature, issuer, audience and expiry are checked against the project's JWKS), with a per-user daily cap. CORS allows only your origins.
+- The Supabase URL and publishable key in the app are public by design.
+- Photos are sent to the AI only for tagging (downscaled to 768 px). The Worker doesn't store or log them.
 
 ## Roadmap
 
 - [x] PWA shell, wardrobe, camera capture, color extraction, manual + AI tagging
 - [x] Local outfit engine with variety, weather and feedback
 - [x] Daily plan (06:00 reset) with a single AI call and validation
+- [x] Accounts with per-user cloud storage (Supabase Auth, Postgres RLS, private Storage)
 - [ ] On-device background removal for cleaner photos
 - [ ] Scheduled 06:00 generation on the Worker plus a push notification ("Your outfits are ready")
-- [ ] Optional cloud backup and sync (Cloudflare R2, 10 GB free)
+- [ ] Sign in with Google / Apple
 - [ ] Outfit calendar and wear statistics
 
 ## License
